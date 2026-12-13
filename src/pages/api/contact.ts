@@ -4,6 +4,7 @@ import type { APIRoute } from 'astro';
 import { Resend } from 'resend';
 import { createClient } from '@supabase/supabase-js';
 import { sendCapiEvent } from '../../lib/meta-capi';
+import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
 import { isHoneypotTripped, isRateLimited, looksLikeSpamContent, submittedTooFast } from '../../lib/spam-guard';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
@@ -46,8 +47,8 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const isSuspectedSpam = looksLikeSpamContent(message);
 
   // Save lead to Supabase (best-effort — don't fail the request if Supabase is unavailable)
+  const leadId = `LD-${Date.now().toString().slice(-8)}`;
   if (supabase) {
-    const leadId = `LD-${Date.now().toString().slice(-8)}`;
     await supabase.from('leads').insert({
       id: leadId,
       name: name.trim(),
@@ -77,6 +78,12 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   }
 
+  const pushTask = notifyAdmins({
+    title: 'New inspection request',
+    body: `${name.trim()} · ${(body.phone || email || '').trim()}`.slice(0, 180),
+    url: adminRecordUrl('leads', leadId),
+  });
+
   try {
     await resend.emails.send({
       from: FROM,
@@ -103,6 +110,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     // Fire Meta Conversions API Lead event (best-effort, non-blocking)
     const nameParts = name.trim().split(/\s+/);
     const userAgent = request.headers.get('user-agent') ?? undefined;
+
     sendCapiEvent({
       eventName:      'Lead',
       eventSourceUrl: 'https://alldentpdr.com/contact',
@@ -126,9 +134,11 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       },
     });
 
+    await pushTask;
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   } catch (err) {
     console.error('[contact] Resend error:', err);
+    await pushTask;
     return new Response(JSON.stringify({ error: 'Email delivery failed' }), { status: 500 });
   }
 };

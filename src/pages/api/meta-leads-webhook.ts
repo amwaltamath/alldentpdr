@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { Resend } from 'resend';
 import { fetchMetaLead, mapMetaLeadToRow } from '../../lib/meta-leadgen';
+import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM = 'noreply@alldentpdr.com';
@@ -127,6 +128,12 @@ export const POST: APIRoute = async ({ request }) => {
 
     processed += 1;
 
+    const pushTask = notifyAdmins({
+      title: 'New Meta lead',
+      body: `${row.name} · ${(row.phone || row.email || '').trim()}`.slice(0, 180),
+      url: adminRecordUrl('leads', row.id),
+    });
+
     try {
       await resend.emails.send({
         from: FROM,
@@ -151,6 +158,7 @@ export const POST: APIRoute = async ({ request }) => {
     } catch (err) {
       console.error('[meta-leads-webhook] Resend error:', err);
     }
+    await pushTask;
   }
 
   return new Response(JSON.stringify({ ok: true, processed }), { status: 200 });

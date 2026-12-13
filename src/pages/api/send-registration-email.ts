@@ -3,6 +3,7 @@ export const prerender = false;
 import type { APIRoute } from 'astro';
 import { Resend } from 'resend';
 import { sendCapiEvent } from '../../lib/meta-capi';
+import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM = 'noreply@alldentpdr.com';
@@ -42,6 +43,12 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       <td style="padding:8px 12px;color:#1a1410;border-bottom:1px solid #ede8e2">${escHtml(value)}</td>
     </tr>`;
   }
+
+  const pushTask = notifyAdmins({
+    title: 'New vehicle registration',
+    body: `${customerName} · ${vehicleLabel} · ${jobId}`.slice(0, 180),
+    url: adminRecordUrl('jobs', jobId),
+  });
 
   try {
     await Promise.all([
@@ -183,9 +190,11 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       },
     });
 
+    await pushTask;
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
   } catch (err) {
     console.error('[send-registration-email] Resend error:', err);
+    await pushTask;
     return new Response(JSON.stringify({ error: 'Email delivery failed' }), { status: 500 });
   }
 };

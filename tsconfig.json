@@ -5,7 +5,9 @@
     "**/*"
   ],
   "exclude": [
-    "dist"
+    "dist",
+    "ios",
+    "public/tesseract"
   ],
   "compilerOptions": {
     "jsx": "react-jsx",

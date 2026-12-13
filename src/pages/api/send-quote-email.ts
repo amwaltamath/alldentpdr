@@ -2,6 +2,7 @@ export const prerender = false;
 
 import type { APIRoute } from 'astro';
 import { Resend } from 'resend';
+import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM   = 'noreply@alldentpdr.com';
@@ -201,6 +202,12 @@ export const POST: APIRoute = async ({ request }) => {
       to:      customerEmail,
       subject: `Your AllDent PDR Estimate – ${quoteNum} (${vehicle})`,
       html,
+    });
+
+    await notifyAdmins({
+      title: 'Quote sent',
+      body: `${customerName || 'Customer'} · ${vehicle} · ${quoteNum}`.slice(0, 180),
+      url: adminRecordUrl('quote'),
     });
 
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
