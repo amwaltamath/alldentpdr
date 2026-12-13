@@ -64,6 +64,8 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Alldent PDR uses Face ID to unlock the admin dashboard on this device.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Alldent PDR uses the camera to scan VIN barcodes and photograph VIN plates.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

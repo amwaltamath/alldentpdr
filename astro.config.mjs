@@ -31,6 +31,7 @@ const corePages = [
   '/our-work',
   '/testimonials',
   '/privacy-policy',
+  '/privacy',
   '/hail-damage-repair',
   active.pdrHubPath,
   active.hailHubPath,

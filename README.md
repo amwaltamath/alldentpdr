@@ -151,11 +151,11 @@ For the live portal backend, copy `.env.example` and set:
 ```bash
 PUBLIC_SUPABASE_URL=your-project-url
 PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-PUBLIC_PORTAL_ADMIN_USER=admin
-PUBLIC_PORTAL_ADMIN_PASS=strong-password
 ```
 
-If Supabase variables are not set, the portal falls back to browser-local demo storage.
+Admin sign-in uses Supabase Auth plus the `is_portal_admin()` allowlist. There is no shared dashboard password.
+
+If Supabase variables are not set, customer lookup falls back to browser-local demo storage. The admin dashboard does not.
 
 ### Portal Setup
 

@@ -898,6 +898,78 @@ body.popup-open { overflow: hidden; }
 .dash-aside-user { display: flex; align-items: center; gap: 8px; }
 .dash-aside-user-label { color: #cbd2e0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.dash-native-settings { margin-top: 16px; }
+.dash-native-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #cbd2e0;
+  font-size: 14px;
+  margin: 4px 12px 8px;
+}
+.dash-native-toggle input { width: 16px; height: 16px; margin: 0; }
+.dash-native-link {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  padding: 8px 0;
+  background: none;
+  border: 0;
+  color: #aab2c2;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dash-native-note { color: #f0b4ae; font-size: 12px; margin: 8px 12px 0; }
+
+.native-explainer {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.native-explainer strong { display: block; margin-bottom: 4px; }
+.native-explainer p { margin: 0; color: var(--muted); font-size: 14px; }
+.native-explainer-actions { display: flex; gap: 8px; }
+
+#native-offline {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  background: #080d14;
+}
+#native-offline[hidden] { display: none; }
+.native-offline-card {
+  width: min(420px, 100%);
+  text-align: center;
+  background: #fff;
+  color: #1a1410;
+  border-radius: 20px;
+  padding: 28px 22px 24px;
+}
+.native-offline-card img { width: 168px; height: auto; margin: 0 auto 12px; }
+.native-offline-card h1 { margin: 0 0 8px; font-size: 1.6rem; }
+.native-offline-card p { margin: 0 0 18px; color: #5b6577; }
+.native-offline-card button {
+  width: 100%;
+  border: 0;
+  border-radius: 999px;
+  background: #fc1317;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  padding: 12px 22px;
+}
+
 /* ── Job row clickable ── */
 .job-row-clickable { cursor: pointer; }
 .job-row-clickable:hover td { background: var(--sky, #eef5fb); }
