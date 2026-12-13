@@ -1,0 +1,162 @@
+workflows:
+  ios-release:
+    name: iOS Release
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: app_store_credentials
+    environment:
+      vars:
+        CM_IOS_BUNDLE_ID: com.alldentpdr.app
+        CM_IOS_TEAM_ID: 759M9M349J
+      node: 22
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.alldentpdr.app
+    # Manual only. Start this from the Codemagic UI, or push a tag named ios-v*.
+    # There is no push trigger on main.
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: ios-v*
+          include: true
+    scripts:
+      - name: Install dependencies
+        script: |
+          node --version
+          npm --version
+          npm ci
+      - name: Ensure Capacitor iOS package
+        script: |
+          npm install @capacitor/ios@8
+      - name: Add iOS platform if missing
+        script: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+      - name: Capacitor sync iOS
+        script: |
+          npx cap sync ios
+      - name: Generate app icon and splash from logo
+        script: |
+          set -e
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          ICON_PATH="$ICON_DIR/AppIcon-512@2x.png"
+          WORK=$(mktemp -d)
+          sips -s format png public/images/logo.jpg --out "$WORK/logo.png"
+          sips --resampleHeightWidthMax 820 "$WORK/logo.png"
+          sips --padToHeightWidth 1024 1024 --padColor 080d14 "$WORK/logo.png" --out "$ICON_PATH"
+          sips -s format jpeg "$ICON_PATH" --out "$WORK/icon.jpg"
+          sips -s format png "$WORK/icon.jpg" --out "$ICON_PATH"
+          rm -rf "$WORK"
+          echo "Generated 1024x1024 app icon (no alpha) from public/images/logo.jpg"
+          SPLASH_DIR="ios/App/App/Assets.xcassets/Splash.imageset"
+          if [ -d "$SPLASH_DIR" ]; then
+            for splash in splash-2732x2732.png splash-2732x2732-1.png splash-2732x2732-2.png; do
+              sips -z 2732 2732 "$ICON_PATH" --out "$SPLASH_DIR/$splash"
+            done
+            echo "Updated splash images"
+          fi
+          ls -la "$ICON_DIR/"
+      - name: Set iOS build number
+        script: |
+          set -e
+          INFO_PLIST="ios/App/App/Info.plist"
+          BUILD_NUMBER="${CM_BUILD_NUMBER:-0}"
+          if [ "$BUILD_NUMBER" -le 1 ]; then
+            BUILD_NUMBER=$(date +%s)
+          fi
+          if [ -f "$INFO_PLIST" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$INFO_PLIST"
+            echo "Set CFBundleVersion to $BUILD_NUMBER"
+          else
+            echo "Info.plist not found at $INFO_PLIST"
+            exit 1
+          fi
+      - name: Extract provisioning profile UUID
+        script: |
+          set -e
+          PROFILES_DIR=~/Library/MobileDevice/Provisioning\ Profiles
+          PROFILE_PATH=$(ls "$PROFILES_DIR"/*.mobileprovision 2>/dev/null | head -1)
+          if [ -n "$PROFILE_PATH" ]; then
+            PROFILE_PLIST=$(mktemp /tmp/profile.XXXXXX.plist)
+            security cms -D -i "$PROFILE_PATH" -o "$PROFILE_PLIST"
+            PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
+            PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")
+            echo "PROFILE_UUID=$PROFILE_UUID" >> "$CM_ENV"
+            echo "PROFILE_NAME=$PROFILE_NAME" >> "$CM_ENV"
+            echo "Found provisioning profile: $PROFILE_NAME (UUID: $PROFILE_UUID)"
+          else
+            echo "No provisioning profile found."
+            exit 1
+          fi
+      - name: Xcode archive
+        script: |
+          INFO_PLIST="ios/App/App/Info.plist"
+          echo "=== Setting CFBundleIconName before archive ==="
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIconName AppIcon" "$INFO_PLIST" 2>/dev/null || \
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$INFO_PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$INFO_PLIST"
+
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            BUILD_TARGET="App.xcworkspace"
+            BUILD_FLAG="-workspace"
+          else
+            BUILD_TARGET="App.xcodeproj"
+            BUILD_FLAG="-project"
+          fi
+          xcodebuild $BUILD_FLAG "$BUILD_TARGET" \
+            -scheme App \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath "$CM_BUILD_DIR/ios/App/build/App.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$CM_IOS_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            PROVISIONING_PROFILE="$PROFILE_UUID" \
+            archive
+      - name: Export IPA
+        script: |
+          xcodebuild -exportArchive \
+            -archivePath "$CM_BUILD_DIR/ios/App/build/App.xcarchive" \
+            -exportPath "$CM_BUILD_DIR/ios/App/build" \
+            -exportOptionsPlist /dev/stdin <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${CM_IOS_TEAM_ID}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${CM_IOS_BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>uploadBitcode</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+      - name: List iOS build artifacts
+        script: |
+          ls -la "$CM_BUILD_DIR/ios/App/build" || true
+          find "$CM_BUILD_DIR/ios/App/build" -maxdepth 3 -type f \( -name "*.ipa" -o -name "*.xcarchive" \) || true
+    artifacts:
+      - ios/App/build/**/*.ipa
+      - ios/App/build/**/*.xcarchive
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

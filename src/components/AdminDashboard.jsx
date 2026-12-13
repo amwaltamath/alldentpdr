@@ -42,6 +42,8 @@ import {
 import { decodeVin, normalizeVin } from '../lib/vin';
 import { compressImages } from '../lib/image';
 import { getNotificationPermission, playChime, requestNotificationPermission, showBrowserNotification } from '../lib/notify';
+import { isNativeApp } from '../lib/nativePlatform';
+import { printHtmlDocument } from '../lib/nativePrint';
 import VinScanner from './VinScanner';
 
 const ADMIN_USER = import.meta.env.PUBLIC_PORTAL_ADMIN_USER || 'admin';
@@ -140,6 +142,9 @@ export default function AdminDashboard() {
   const [chatLoading, setChatLoading] = useState(false);
   const [projects, setProjects] = useState([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
+  const [focusJobId, setFocusJobId] = useState('');
+  const [focusLeadId, setFocusLeadId] = useState('');
+  const launchHandled = useRef(false);
 
   const remoteMode = isRemotePortalEnabled();
 
@@ -226,6 +231,32 @@ export default function AdminDashboard() {
     load();
     return () => { active = false; };
   }, [remoteMode, session]);
+
+  useEffect(() => {
+    if (!session || session.role !== 'admin' || !isNativeApp()) return undefined;
+    let cancelled = false;
+    import('../lib/nativePush').then(({ registerAdminPush }) => {
+      if (!cancelled) registerAdminPush();
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [session]);
+
+  useEffect(() => {
+    if (launchHandled.current || !session || session.role !== 'admin') return;
+    const params = new URLSearchParams(window.location.search);
+    const view = params.get('view') || '';
+    const id = params.get('id') || '';
+    const known = NAV_ITEMS.some((item) => item.id === view);
+    if (!known && !id) return;
+    launchHandled.current = true;
+    if (known) setView(view);
+    if (view === 'messages' && id) setActiveConvId(id);
+    if (view === 'jobs' && id) {
+      setSearch('');
+      setFocusJobId(id);
+    }
+    if (view === 'leads' && id) setFocusLeadId(id);
+  }, [session]);
 
   // Desktop notification permission (for new leads + new chat messages)
   const [notifPermission, setNotifPermission] = useState('default');
@@ -770,6 +801,7 @@ export default function AdminDashboard() {
             <JobsView
               vehicles={filteredVehicles}
               loading={loading}
+              focusJobId={focusJobId}
               onStatusChange={handleStatusChange}
               onNotificationChange={handleNotificationChange}
               onRelease={setReleaseJob}
@@ -801,6 +833,7 @@ export default function AdminDashboard() {
               leads={leads}
               vendors={vendors}
               loading={leadsLoading}
+              focusLeadId={focusLeadId}
               onStatusChange={handleLeadStatusChange}
               onAssign={handleLeadAssign}
               onDelete={handleLeadDelete}
@@ -1263,11 +1296,7 @@ function escFormHtml(s) {
 }
 
 function openPrintWindow(html) {
-  const win = window.open('', '_blank', 'width=900,height=760');
-  if (win) {
-    win.document.write(html);
-    win.document.close();
-  }
+  printHtmlDocument(html);
 }
 
 function getLoanerAgreement(job) {
@@ -2044,9 +2073,17 @@ function JobDetail({ v, onClose, onStatusChange, onNotificationChange, onRelease
   );
 }
 
-function JobsView({ vehicles, loading, onStatusChange, onNotificationChange, onRelease, onDelete, onJobUpdated, adminEmail }) {
+function JobsView({ vehicles, loading, focusJobId, onStatusChange, onNotificationChange, onRelease, onDelete, onJobUpdated, adminEmail }) {
   const [selectedId, setSelectedId] = useState(null);
   const [queue, setQueue] = useState('open');
+
+  useEffect(() => {
+    if (!focusJobId) return;
+    const job = vehicles.find((item) => item.id === focusJobId);
+    if (!job) return;
+    setQueue(job.status === 'Complete' ? 'closed' : 'open');
+    setSelectedId(job.id);
+  }, [focusJobId, vehicles]);
 
   const toggle = (id) => setSelectedId((cur) => cur === id ? null : id);
 
@@ -2346,9 +2383,16 @@ function LeadDetailFields({ lead: l, vendors, onAssign }) {
   );
 }
 
-function LeadsView({ leads, vendors, loading, onStatusChange, onAssign, onDelete }) {
+function LeadsView({ leads, vendors, loading, focusLeadId, onStatusChange, onAssign, onDelete }) {
   const [filter, setFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
+
+  useEffect(() => {
+    if (!focusLeadId) return;
+    if (!leads.some((lead) => lead.id === focusLeadId)) return;
+    setFilter('all');
+    setSelectedId(focusLeadId);
+  }, [focusLeadId, leads]);
 
   const toggle = (id) => setSelectedId((cur) => cur === id ? null : id);
 
@@ -3948,11 +3992,7 @@ function QuoteView({ vehicles }) {
 </body>
 </html>`;
 
-    const win = window.open('', '_blank', 'width=900,height=700');
-    if (win) {
-      win.document.write(html);
-      win.document.close();
-    }
+    openPrintWindow(html);
   };
 
   return (
@@ -4329,8 +4369,7 @@ function VehicleReleaseModal({ job, onClose, onSaved }) {
 
   const handleExportPDF = () => {
     const html = buildReleaseHtml(job, releaseData);
-    const win = window.open('', '_blank', 'width=820,height=680');
-    if (win) { win.document.write(html); win.document.close(); }
+    openPrintWindow(html);
   };
 
   const handleSendEmail = async () => {

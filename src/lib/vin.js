@@ -4,6 +4,36 @@ export function normalizeVin(value) {
     .replace(/[^A-Z0-9]/g, '');
 }
 
+const VIN_TRANSLITERATION = {
+  A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8,
+  J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9,
+  S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9,
+};
+
+const VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+
+/**
+ * North American VIN check digit (position 9).
+ * Older and non-North-American VINs may not use this, so manual entry must
+ * not call it. Scanning uses it as an auto-accept signal.
+ */
+export function isValidVinCheckDigit(value) {
+  const vin = normalizeVin(value);
+  if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) return false;
+
+  let sum = 0;
+  for (let i = 0; i < 17; i += 1) {
+    const char = vin[i];
+    const numeric = char >= '0' && char <= '9' ? Number(char) : VIN_TRANSLITERATION[char];
+    if (numeric == null) return false;
+    sum += numeric * VIN_WEIGHTS[i];
+  }
+
+  const remainder = sum % 11;
+  const expected = remainder === 10 ? 'X' : String(remainder);
+  return vin[8] === expected;
+}
+
 function extractVinFromNormalized(normalized) {
   const corrected = normalized.replace(/[IOQ]/g, (char) => (char === 'I' ? '1' : '0'));
   const match = corrected.match(/[A-HJ-NPR-Z0-9]{17}/);
@@ -69,23 +99,51 @@ export function extractVin(value) {
   return extractVinFromNormalized(normalizeVin(raw.replace(/\*/g, '')));
 }
 
-/** Crop the center scan band (matches the on-screen reticle). */
-export function cropVinScanRegion(sourceCanvas) {
-  const sw = sourceCanvas.width;
-  const sh = sourceCanvas.height;
-  const x = Math.round(sw * 0.1);
-  const y = Math.round(sh * 0.3);
-  const w = Math.round(sw * 0.8);
-  const h = Math.round(sh * 0.4);
+/**
+ * Map a guide box drawn over an `object-fit: cover` video to raw frame pixels.
+ * `guide` is in CSS pixels relative to the video element's border box.
+ */
+export function mapObjectFitCoverCrop(frameWidth, frameHeight, elementWidth, elementHeight, guide) {
+  const fw = Number(frameWidth);
+  const fh = Number(frameHeight);
+  const ew = Number(elementWidth);
+  const eh = Number(elementHeight);
+  if (!fw || !fh || !ew || !eh || !guide) return null;
 
-  const cropped = document.createElement('canvas');
-  cropped.width = w;
-  cropped.height = h;
-  const ctx = cropped.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return sourceCanvas;
+  const scale = Math.max(ew / fw, eh / fh);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
 
-  ctx.drawImage(sourceCanvas, x, y, w, h, 0, 0, w, h);
+  const displayedW = fw * scale;
+  const displayedH = fh * scale;
+  const offsetX = (displayedW - ew) / 2;
+  const offsetY = (displayedH - eh) / 2;
 
+  let x = (Number(guide.x) + offsetX) / scale;
+  let y = (Number(guide.y) + offsetY) / scale;
+  let w = Number(guide.width) / scale;
+  let h = Number(guide.height) / scale;
+
+  if (x < 0) {
+    w += x;
+    x = 0;
+  }
+  if (y < 0) {
+    h += y;
+    y = 0;
+  }
+  if (x + w > fw) w = fw - x;
+  if (y + h > fh) h = fh - y;
+  if (w < 1 || h < 1) return null;
+
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(w),
+    height: Math.round(h),
+  };
+}
+
+function boostContrast(ctx, w, h) {
   const imageData = ctx.getImageData(0, 0, w, h);
   const { data } = imageData;
   for (let i = 0; i < data.length; i += 4) {
@@ -94,29 +152,81 @@ export function cropVinScanRegion(sourceCanvas) {
     data[i] = data[i + 1] = data[i + 2] = boosted;
   }
   ctx.putImageData(imageData, 0, 0);
+}
 
+/** Crop a raw frame region (pixels) and boost contrast for OCR. */
+export function cropCanvasRegion(sourceCanvas, rect) {
+  if (!sourceCanvas || !rect) return sourceCanvas;
+  const x = Math.max(0, Math.round(rect.x));
+  const y = Math.max(0, Math.round(rect.y));
+  const w = Math.max(1, Math.min(sourceCanvas.width - x, Math.round(rect.width)));
+  const h = Math.max(1, Math.min(sourceCanvas.height - y, Math.round(rect.height)));
+  if (w < 1 || h < 1) return sourceCanvas;
+
+  const cropped = document.createElement('canvas');
+  cropped.width = w;
+  cropped.height = h;
+  const ctx = cropped.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return sourceCanvas;
+
+  ctx.drawImage(sourceCanvas, x, y, w, h, 0, 0, w, h);
+  boostContrast(ctx, w, h);
   return cropped;
 }
 
-export async function recognizeVinFromImage(image, timeoutMs = 45000) {
-  const runRecognition = async () => {
-    const { createWorker, PSM } = await import('tesseract.js');
-    const worker = await createWorker('eng', 1, {
-      logger: () => {},
+let ocrWorkerPromise = null;
+let ocrQueue = Promise.resolve();
+
+function tesseractOrigin() {
+  if (typeof window === 'undefined' || !window.location?.origin) return '';
+  return window.location.origin;
+}
+
+async function createVinOcrWorker() {
+  const origin = tesseractOrigin();
+  const { createWorker, PSM } = await import('tesseract.js');
+  const worker = await createWorker('eng', 1, {
+    workerPath: `${origin}/tesseract/worker.min.js`,
+    corePath: `${origin}/tesseract/core`,
+    langPath: `${origin}/tesseract/lang`,
+    workerBlobURL: false,
+    gzip: true,
+    cacheMethod: 'refresh',
+    logger: () => {},
+  });
+  await worker.setParameters({
+    tessedit_pageseg_mode: PSM.SINGLE_LINE,
+    tessedit_char_whitelist: 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789',
+  });
+  return worker;
+}
+
+export function getVinOcrWorker() {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = createVinOcrWorker().catch((err) => {
+      ocrWorkerPromise = null;
+      throw err;
     });
+  }
+  return ocrWorkerPromise;
+}
 
-    try {
-      await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SINGLE_LINE,
-        tessedit_char_whitelist: 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789',
-      });
+/** Drop the shared worker. Call when the scanner closes. */
+export function terminateVinOcrWorker() {
+  const pending = ocrWorkerPromise;
+  ocrWorkerPromise = null;
+  ocrQueue = Promise.resolve();
+  if (!pending) return Promise.resolve();
+  return pending.then((worker) => worker.terminate()).catch(() => {});
+}
 
-      const result = await worker.recognize(image);
-      return extractVin(result?.data?.text || '');
-    } finally {
-      await worker.terminate();
-    }
-  };
+export async function recognizeVinFromImage(image, timeoutMs = 45000) {
+  const run = ocrQueue.then(async () => {
+    const worker = await getVinOcrWorker();
+    const result = await worker.recognize(image);
+    return extractVin(result?.data?.text || '');
+  });
+  ocrQueue = run.then(() => {}, () => {});
 
   let timeoutId;
   const timeout = new Promise((_, reject) => {
@@ -124,7 +234,7 @@ export async function recognizeVinFromImage(image, timeoutMs = 45000) {
   });
 
   try {
-    return await Promise.race([runRecognition(), timeout]);
+    return await Promise.race([run, timeout]);
   } finally {
     clearTimeout(timeoutId);
   }
