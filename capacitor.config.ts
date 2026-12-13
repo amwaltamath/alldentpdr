@@ -7,6 +7,7 @@ const config: CapacitorConfig = {
   server: {
     url: 'https://www.alldentpdr.com/portal/admin-dashboard',
     allowNavigation: ['www.alldentpdr.com', 'alldentpdr.com', '*.alldentpdr.com'],
+    errorPath: 'offline.html',
   },
   ios: {
     contentInset: 'never',

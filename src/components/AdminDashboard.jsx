@@ -46,8 +46,6 @@ import { isNativeApp } from '../lib/nativePlatform';
 import { printHtmlDocument } from '../lib/nativePrint';
 import VinScanner from './VinScanner';
 
-const ADMIN_USER = import.meta.env.PUBLIC_PORTAL_ADMIN_USER || 'admin';
-const ADMIN_PASS = import.meta.env.PUBLIC_PORTAL_ADMIN_PASS || 'allDent2026';
 const STATUS_OPTIONS = ['Registered', 'Estimate', 'Pending Insurance', 'In Progress', 'In Repair', 'On Hold', 'Complete'];
 const STATUS_COLUMNS = STATUS_OPTIONS;
 const PROJECT_CATEGORIES = ['Hail Damage', 'Door Ding', 'Crease', 'Bumper', 'Other'];
@@ -145,57 +143,93 @@ export default function AdminDashboard() {
   const [focusJobId, setFocusJobId] = useState('');
   const [focusLeadId, setFocusLeadId] = useState('');
   const launchHandled = useRef(false);
+  const [nativeApp, setNativeApp] = useState(false);
+  const [lockChecked, setLockChecked] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [faceIdOn, setFaceIdOn] = useState(false);
+  const [faceIdNote, setFaceIdNote] = useState('');
+  const [showPushCard, setShowPushCard] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const remoteMode = isRemotePortalEnabled();
 
-  // Hydration guard: read persisted session only on the client.
-  useEffect(() => {
-    setLocalSession(getSession());
-    setSessionReady(true);
-  }, []);
-
-  // Bootstrap remote session
+  // Admin access is Supabase Auth plus is_portal_admin(). A stored local flag is not enough.
   useEffect(() => {
     let active = true;
 
     async function bootstrap() {
-      if (!remoteMode) return;
-      const user = await getRemoteAuthUser();
-      if (!active) return;
-      // Supabase session expired or not found — clear stale local session so
-      // the user is prompted to log in again (prevents seeing dashboard with no data).
-      if (!user) {
-        clearSession();
-        setLocalSession(null);
-        return;
-      }
+      try {
+        if (!remoteMode) {
+          clearSession();
+          if (active) {
+            setLocalSession(null);
+            setAuthError('Admin sign-in is unavailable because Supabase is not configured.');
+          }
+          return;
+        }
 
-      const allowed = await isRemoteAdmin();
-      if (!allowed) {
-        await signOutRemoteAdmin();
-        if (active) {
+        const user = await getRemoteAuthUser();
+        if (!active) return;
+        if (!user) {
+          clearSession();
+          setLocalSession(null);
+          return;
+        }
+
+        const allowed = await isRemoteAdmin();
+        if (!allowed) {
+          await signOutRemoteAdmin();
+          if (!active) return;
           clearSession();
           setLocalSession(null);
           setAuthError('Your account is authenticated but not approved for admin access.');
+          return;
         }
-        return;
-      }
 
-      const next = { role: 'admin', email: user.email, loggedInAt: new Date().toISOString() };
-      setSession(next);
-      setLocalSession(next);
+        const next = { role: 'admin', email: user.email, loggedInAt: new Date().toISOString() };
+        setSession(next);
+        if (active) setLocalSession(next);
+      } finally {
+        if (active) setSessionReady(true);
+      }
     }
 
     bootstrap();
     return () => { active = false; };
   }, [remoteMode]);
 
+  useEffect(() => {
+    let cancelWatch = () => {};
+    let active = true;
+    setNativeApp(isNativeApp());
+    (async () => {
+      if (!isNativeApp()) {
+        if (active) setLockChecked(true);
+        return;
+      }
+      const { isFaceIdEnabled, shouldLockDashboard, watchBackgroundLock } = await import('../lib/nativeLock');
+      const enabled = await isFaceIdEnabled();
+      const needsLock = await shouldLockDashboard();
+      if (!active) return;
+      setFaceIdOn(enabled);
+      setLocked(needsLock);
+      setLockChecked(true);
+      cancelWatch = await watchBackgroundLock(() => setLocked(true));
+    })().catch(() => {
+      if (active) setLockChecked(true);
+    });
+    return () => {
+      active = false;
+      cancelWatch();
+    };
+  }, []);
+
   // Load data once authenticated
   useEffect(() => {
     let active = true;
 
     async function load() {
-      if (remoteMode && (!session || session.role !== 'admin')) {
+      if (!lockChecked || locked || (remoteMode && (!session || session.role !== 'admin')) || !session) {
         if (active) setLoading(false);
         return;
       }
@@ -230,16 +264,7 @@ export default function AdminDashboard() {
 
     load();
     return () => { active = false; };
-  }, [remoteMode, session]);
-
-  useEffect(() => {
-    if (!session || session.role !== 'admin' || !isNativeApp()) return undefined;
-    let cancelled = false;
-    import('../lib/nativePush').then(({ registerAdminPush }) => {
-      if (!cancelled) registerAdminPush();
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [session]);
+  }, [remoteMode, session, locked, lockChecked]);
 
   useEffect(() => {
     if (launchHandled.current || !session || session.role !== 'admin') return;
@@ -391,43 +416,106 @@ export default function AdminDashboard() {
     setAuthError('');
     setAuthLoading(true);
 
-    if (remoteMode) {
-      try {
-        const data = await signInRemoteAdmin(username, password);
-        if (!data?.user) {
-          setAuthError('Invalid admin credentials.');
-          return;
-        }
-        const allowed = await isRemoteAdmin();
-        if (!allowed) {
-          await signOutRemoteAdmin();
-          setAuthError('This account is not on the approved admin allowlist.');
-          return;
-        }
-        const next = { role: 'admin', email: data.user.email, loggedInAt: new Date().toISOString() };
-        setSession(next);
-        setLocalSession(next);
-        setUsername('');
-        setPassword('');
-      } catch {
-        setAuthError('Login failed. Please verify your Supabase admin credentials.');
-      } finally {
-        setAuthLoading(false);
-      }
-      return;
-    }
-
-    if (username !== ADMIN_USER || password !== ADMIN_PASS) {
-      setAuthError('Invalid admin credentials.');
+    if (!remoteMode) {
+      setAuthError('Admin sign-in is unavailable because Supabase is not configured.');
       setAuthLoading(false);
       return;
     }
-    const next = { role: 'admin', loggedInAt: new Date().toISOString() };
-    setSession(next);
-    setLocalSession(next);
-    setUsername('');
-    setPassword('');
-    setAuthLoading(false);
+
+    try {
+      const data = await signInRemoteAdmin(username, password);
+      if (!data?.user) {
+        setAuthError('Login failed. Please verify your Supabase admin credentials.');
+        return;
+      }
+      const allowed = await isRemoteAdmin();
+      if (!allowed) {
+        await signOutRemoteAdmin();
+        setAuthError('This account is authenticated but not approved for admin access.');
+        return;
+      }
+      const next = { role: 'admin', email: data.user.email, loggedInAt: new Date().toISOString() };
+      setSession(next);
+      setLocalSession(next);
+      setUsername('');
+      setPassword('');
+      if (isNativeApp()) {
+        const { shouldOfferPushExplainer } = await import('../lib/nativePush');
+        if (await shouldOfferPushExplainer()) setShowPushCard(true);
+      }
+    } catch {
+      setAuthError('Login failed. Please verify your Supabase admin credentials.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleUsePasswordInstead = async () => {
+    if (remoteMode) await signOutRemoteAdmin().catch(() => {});
+    clearSession();
+    setLocalSession(null);
+    setLocked(false);
+    setAuthError('Sign in with your Supabase admin email.');
+  };
+
+  const handleFaceUnlock = async () => {
+    setFaceIdNote('');
+    try {
+      const { unlockWithFaceId } = await import('../lib/nativeLock');
+      await unlockWithFaceId();
+      setLocked(false);
+    } catch {
+      await handleUsePasswordInstead();
+    }
+  };
+
+  const handleFaceIdToggle = async (event) => {
+    const next = event.target.checked;
+    setFaceIdNote('');
+    if (!next) {
+      const { setFaceIdEnabled } = await import('../lib/nativeLock');
+      await setFaceIdEnabled(false);
+      setFaceIdOn(false);
+      setLocked(false);
+      return;
+    }
+    try {
+      const { faceIdAvailable, setFaceIdEnabled, unlockWithFaceId } = await import('../lib/nativeLock');
+      if (!(await faceIdAvailable())) {
+        setFaceIdNote('Face ID is not available on this device.');
+        return;
+      }
+      await unlockWithFaceId();
+      await setFaceIdEnabled(true);
+      setFaceIdOn(true);
+    } catch {
+      setFaceIdNote('Face ID was not enabled. You can keep signing in with your password.');
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setPushBusy(true);
+    try {
+      const { enableAdminPush } = await import('../lib/nativePush');
+      const result = await enableAdminPush();
+      if (result.ok) setShowPushCard(false);
+      else setFaceIdNote(result.denied ? 'Notifications stay off until you allow them in iOS Settings.' : 'Could not enable alerts.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDismissPush = async () => {
+    const { dismissPushExplainer } = await import('../lib/nativePush');
+    await dismissPushExplainer();
+    setShowPushCard(false);
+  };
+
+  const handleReopenPush = async () => {
+    const { reopenPushExplainer, shouldOfferPushExplainer } = await import('../lib/nativePush');
+    await reopenPushExplainer();
+    if (await shouldOfferPushExplainer()) setShowPushCard(true);
+    else setFaceIdNote('Lead alerts are already allowed for this device.');
   };
 
   const handleRegister = async (event) => {
@@ -621,7 +709,7 @@ export default function AdminDashboard() {
     setLocalSession(null);
   };
 
-  if (!sessionReady) {
+  if (!sessionReady || !lockChecked) {
     return <section className="panel"><div className="kanban-empty">Loading dashboard…</div></section>;
   }
 
@@ -633,21 +721,18 @@ export default function AdminDashboard() {
           <div className="portal-card portal-login-card">
             <span className="section-label">Admin Sign-in</span>
             <h2>Welcome back</h2>
-            <p className="muted">
-              {remoteMode
-                ? 'Sign in with your Supabase admin email.'
-                : 'Demo mode — local credentials accepted until Supabase variables are set.'}
-            </p>
+            <p className="muted">Sign in with your Supabase admin email. Access also requires the admin allowlist.</p>
             <form onSubmit={handleAdminLogin}>
-              <label htmlFor="ad-user">{remoteMode ? 'Admin email' : 'Username'}</label>
+              <label htmlFor="ad-user">Admin email</label>
               <input
                 id="ad-user"
-                type={remoteMode ? 'email' : 'text'}
+                type="email"
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={remoteMode ? 'admin@alldentpdr.com' : 'admin'}
+                placeholder="admin@alldentpdr.com"
                 required
+                disabled={!remoteMode}
               />
               <label htmlFor="ad-pass">Password</label>
               <input
@@ -657,15 +742,37 @@ export default function AdminDashboard() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
+                disabled={!remoteMode}
               />
               {authError && <p className="portal-error">{authError}</p>}
-              <button className="button primary" type="submit" disabled={authLoading} style={{ width: '100%', marginTop: 4 }}>
+              <button className="button primary" type="submit" disabled={authLoading || !remoteMode} style={{ width: '100%', marginTop: 4 }}>
                 {authLoading ? 'Signing in…' : 'Sign in'}
               </button>
             </form>
             <p className="portal-note">
               <a href="/">← Back to alldentpdr.com</a>
             </p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (locked) {
+    return (
+      <section className="portal-shell">
+        <div className="portal-wrap">
+          <div className="portal-card portal-login-card">
+            <span className="section-label">Alldent PDR</span>
+            <h2>Unlock with Face ID</h2>
+            <p className="muted">The dashboard stays locked after the app has been in the background for more than 5 minutes.</p>
+            {faceIdNote ? <p className="portal-error">{faceIdNote}</p> : null}
+            <button type="button" className="button primary" style={{ width: '100%' }} onClick={handleFaceUnlock}>
+              Unlock with Face ID
+            </button>
+            <button type="button" className="button ghost" style={{ width: '100%', marginTop: 8 }} onClick={handleUsePasswordInstead}>
+              Use password instead
+            </button>
           </div>
         </div>
       </section>
@@ -720,6 +827,20 @@ export default function AdminDashboard() {
           <button type="button" onClick={() => { handleLogout(); setNavOpen(false); }}>↩ Sign out</button>
         </nav>
 
+        {nativeApp ? (
+          <div className="dash-native-settings">
+            <div className="dash-nav-label">This iPhone</div>
+            <label className="dash-native-toggle">
+              <input type="checkbox" checked={faceIdOn} onChange={handleFaceIdToggle} />
+              Unlock with Face ID
+            </label>
+            <button type="button" className="dash-native-link" onClick={handleReopenPush}>
+              Lead alerts
+            </button>
+            {faceIdNote ? <p className="dash-native-note">{faceIdNote}</p> : null}
+          </div>
+        ) : null}
+
         <div className="dash-aside-bottom">
           <p>{remoteMode ? 'Live · Supabase connected' : 'Demo · local-only data'}</p>
           <div className="dash-aside-user">
@@ -772,6 +893,22 @@ export default function AdminDashboard() {
         </header>
 
         <main className="dash-content">
+          {showPushCard ? (
+            <section className="native-explainer" role="region" aria-label="Push alerts">
+              <div>
+                <strong>Get alerts for new leads, registrations, and quotes</strong>
+                <p>We'll ask iOS for permission only if you turn this on.</p>
+              </div>
+              <div className="native-explainer-actions">
+                <button type="button" className="button primary sm" onClick={handleEnablePush} disabled={pushBusy}>
+                  {pushBusy ? 'Enabling…' : 'Enable'}
+                </button>
+                <button type="button" className="button ghost sm" onClick={handleDismissPush} disabled={pushBusy}>
+                  Not now
+                </button>
+              </div>
+            </section>
+          ) : null}
           {view === 'overview' && (
             <OverviewView
               metrics={metrics}

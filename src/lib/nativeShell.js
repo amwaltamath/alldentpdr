@@ -8,6 +8,7 @@ export function bootNativeShell() {
   wireExternalLinks();
   configureStatusBar();
   listenForPushOpens();
+  watchConnection();
 }
 
 function wireExternalLinks() {
@@ -43,5 +44,59 @@ async function listenForPushOpens() {
     });
   } catch (err) {
     console.warn('[native] push listener', err);
+  }
+}
+
+function offlinePanel() {
+  let panel = document.getElementById('native-offline');
+  if (panel) return panel;
+  panel = document.createElement('div');
+  panel.id = 'native-offline';
+  panel.hidden = true;
+  panel.setAttribute('role', 'alertdialog');
+  panel.setAttribute('aria-labelledby', 'native-offline-title');
+  panel.innerHTML = `
+    <div class="native-offline-card">
+      <img src="/images/logo.jpg" alt="AllDent PDR" />
+      <h1 id="native-offline-title">You're offline</h1>
+      <p data-offline-note>Alldent PDR needs a connection to open the admin dashboard.</p>
+      <button type="button">Retry</button>
+    </div>
+  `;
+  panel.querySelector('button').addEventListener('click', () => retryDashboard(panel));
+  document.body.appendChild(panel);
+  return panel;
+}
+
+async function retryDashboard(panel) {
+  const note = panel.querySelector('[data-offline-note]');
+  try {
+    const { Network } = await import('@capacitor/network');
+    const status = await Network.getStatus();
+    if (!status.connected) {
+      if (note) note.textContent = 'Still offline. Retry when the connection returns.';
+      return;
+    }
+  } catch {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (note) note.textContent = 'Still offline. Retry when the connection returns.';
+      return;
+    }
+  }
+  window.location.assign(DASHBOARD);
+}
+
+async function watchConnection() {
+  try {
+    const { Network } = await import('@capacitor/network');
+    const panel = offlinePanel();
+    const apply = (connected) => {
+      panel.hidden = connected;
+    };
+    const status = await Network.getStatus();
+    apply(status.connected);
+    await Network.addListener('networkStatusChange', (next) => apply(next.connected));
+  } catch (err) {
+    console.warn('[native] network', err);
   }
 }
