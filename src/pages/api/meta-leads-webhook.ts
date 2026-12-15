@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Resend } from 'resend';
 import { fetchMetaLead, mapMetaLeadToRow } from '../../lib/meta-leadgen';
 import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
+import { areaColumns, decideServiceArea, insertLead, shouldHoldForArea } from '../../lib/serviceAreaGate';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM = 'noreply@alldentpdr.com';
@@ -98,7 +99,9 @@ export const POST: APIRoute = async ({ request }) => {
     const row = mapMetaLeadToRow(metaLead);
     if (!row || !supabase) continue;
 
-    const { error } = await supabase.from('leads').insert({
+    const decision = await decideServiceArea({ location: row.location });
+    const outOfArea = decision.enforced && !decision.inArea;
+    const saved = await insertLead(supabase, {
       id: row.id,
       name: row.name,
       email: row.email,
@@ -106,7 +109,7 @@ export const POST: APIRoute = async ({ request }) => {
       location: row.location,
       vehicle: row.vehicle,
       message: row.message,
-      status: 'New',
+      status: outOfArea ? 'Waitlist' : 'New',
       utm_source: row.utm_source,
       utm_medium: row.utm_medium,
       utm_campaign: row.utm_campaign,
@@ -114,24 +117,28 @@ export const POST: APIRoute = async ({ request }) => {
       utm_term: row.utm_term,
       referrer: row.referrer,
       event_id: row.event_id,
+      ...areaColumns(decision),
     });
 
-    if (error) {
+    if (saved.error) {
       // Duplicate webhook delivery — Meta may retry the same leadgen_id.
-      if (error.code === '23505') {
+      if (saved.error.code === '23505') {
         console.info('[meta-leads-webhook] Duplicate lead skipped:', leadgenId);
         continue;
       }
-      console.error('[meta-leads-webhook] Supabase insert error:', error.message);
+      console.error('[meta-leads-webhook] Supabase insert error:', saved.error.message);
       continue;
     }
 
     processed += 1;
+    const held = shouldHoldForArea(decision, saved);
 
     const pushTask = notifyAdmins({
-      title: 'New Meta lead',
-      body: `${row.name} · ${(row.phone || row.email || '').trim()}`.slice(0, 180),
-      url: adminRecordUrl('leads', row.id),
+      title: held ? 'Out-of-area Meta lead' : 'New Meta lead',
+      body: held
+        ? `${row.name} · saved to the waitlist${decision.label ? ` · ${decision.label}` : ''}`.slice(0, 180)
+        : `${row.name} · ${(row.phone || row.email || '').trim()}`.slice(0, 180),
+      url: adminRecordUrl(held ? 'waitlist' : 'leads', row.id),
     });
 
     try {
@@ -139,10 +146,10 @@ export const POST: APIRoute = async ({ request }) => {
         from: FROM,
         to: ADMIN_EMAIL,
         replyTo: row.email,
-        subject: `New Meta Lead Ad — ${row.name}`,
+        subject: held ? `Out of area — Meta lead — ${row.name}` : `New Meta Lead Ad — ${row.name}`,
         html: `
           <h2>New Meta Lead Ad Submission</h2>
-          <p style="color:#666;font-size:13px">Imported automatically from your Facebook/Instagram lead campaign.</p>
+          <p style="color:#666;font-size:13px">Imported automatically from your Facebook/Instagram lead campaign.${held ? ' This person is outside the current service area, so they were saved on the waitlist and the alert is labeled out of area.' : ''}</p>
           <table style="border-collapse:collapse;width:100%;max-width:600px">
             <tr><td style="padding:8px;font-weight:bold;background:#f5f5f5">Name</td><td style="padding:8px">${escHtml(row.name)}</td></tr>
             <tr><td style="padding:8px;font-weight:bold;background:#f5f5f5">Email</td><td style="padding:8px"><a href="mailto:${escHtml(row.email)}">${escHtml(row.email)}</a></td></tr>
@@ -152,7 +159,7 @@ export const POST: APIRoute = async ({ request }) => {
             <tr><td style="padding:8px;font-weight:bold;background:#f5f5f5;vertical-align:top">Details</td><td style="padding:8px;white-space:pre-wrap">${escHtml(row.message)}</td></tr>
             <tr><td style="padding:8px;font-weight:bold;background:#f5f5f5">Campaign</td><td style="padding:8px">${escHtml(row.utm_campaign || '—')}</td></tr>
           </table>
-          <p style="margin-top:20px;color:#888;font-size:12px">View in admin portal → Leads tab · Lead ID ${escHtml(row.id)}</p>
+          <p style="margin-top:20px;color:#888;font-size:12px">View in admin portal → ${held ? 'Waitlist' : 'Leads'} tab · Lead ID ${escHtml(row.id)}</p>
         `,
       });
     } catch (err) {

@@ -4606,6 +4606,12 @@ label {
   font-weight: 700;
 }
 
+.chat-waitlist {
+  margin: 0;
+  color: #3a6b4a;
+  font-size: 13px;
+  line-height: 1.45;
+}
 .chat-error {
   background: #fff1ee;
   color: #a23a14;
@@ -5578,5 +5584,47 @@ body.theme-liquid-dark .services-cta-shell {
   object-fit: cover;
   border-radius: 6px;
   border: 1px solid var(--line);
+}
+
+.area-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .03em;
+  vertical-align: middle;
+}
+.area-badge.in { background: #e6f4ec; color: #3a6b4a; }
+.area-badge.out { background: #fff4e8; color: #8a5a2a; }
+.service-area-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 380px) minmax(0, 1fr);
+  gap: 28px;
+}
+.service-area-master,
+.service-area-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-weight: 600;
+}
+.service-area-master input,
+.service-area-check input { margin-top: 3px; }
+.service-area-master .cell-sub { display: block; font-weight: 400; margin-top: 4px; }
+.service-area-notice { margin: 0; color: #3a6b4a; font-size: 13.5px; }
+.waitlist-area-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 4px 0 8px;
+}
+.waitlist-area-filter select { max-width: 280px; }
+.reg-area-hint { margin: 8px 0 0; color: #5c534c; font-size: 13.5px; line-height: 1.45; }
+@media (max-width: 800px) {
+  .service-area-layout { grid-template-columns: 1fr; }
 }
 

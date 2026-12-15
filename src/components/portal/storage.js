@@ -1,4 +1,5 @@
 import { isSupabaseEnabled, supabase } from './supabaseClient';
+import { normalizeAllowedZips } from '../../lib/serviceArea';
 
 const VEHICLES_KEY = 'alldentpdr_vehicles';
 const SESSION_KEY = 'alldentpdr_portal_session';
@@ -351,6 +352,72 @@ export async function deleteLead(id) {
     .from('leads')
     .delete()
     .eq('id', id);
+  if (error) throw error;
+}
+
+export function isServiceAreaSchemaMissing(error) {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '').toLowerCase();
+  return code === '42P01' || code === 'PGRST205'
+    || (msg.includes('service_area') && (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('could not find')));
+}
+
+export async function getServiceAreaSettings() {
+  if (!isSupabaseEnabled()) return { enforcement_enabled: false };
+  const { data, error } = await supabase
+    .from('service_area_settings')
+    .select('id, enforcement_enabled, updated_at')
+    .eq('id', 1)
+    .maybeSingle();
+  if (error) throw error;
+  return data || { id: 1, enforcement_enabled: false };
+}
+
+export async function setServiceAreaEnforcement(enabled) {
+  if (!isSupabaseEnabled()) throw new Error('Supabase is not configured.');
+  const { error } = await supabase
+    .from('service_area_settings')
+    .upsert({
+      id: 1,
+      enforcement_enabled: Boolean(enabled),
+      updated_at: new Date().toISOString(),
+    });
+  if (error) throw error;
+}
+
+export async function getServiceAreas() {
+  if (!isSupabaseEnabled()) return [];
+  const { data, error } = await supabase
+    .from('service_areas')
+    .select('id, label, center_lat, center_lng, radius_miles, active, allowed_zips, created_at, updated_at')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+export async function saveServiceArea(area) {
+  if (!isSupabaseEnabled()) throw new Error('Supabase is not configured.');
+  const radius = Number(area.radiusMiles);
+  const row = {
+    label: String(area.label || '').trim(),
+    center_lat: Number(area.centerLat),
+    center_lng: Number(area.centerLng),
+    radius_miles: Number.isFinite(radius) && radius > 0 ? radius : 25,
+    active: area.active !== false,
+    allowed_zips: normalizeAllowedZips(area.allowedZips),
+    updated_at: new Date().toISOString(),
+  };
+  const query = area.id
+    ? supabase.from('service_areas').update(row).eq('id', area.id).select('*').single()
+    : supabase.from('service_areas').insert(row).select('*').single();
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteServiceArea(id) {
+  if (!isSupabaseEnabled()) return;
+  const { error } = await supabase.from('service_areas').delete().eq('id', id);
   if (error) throw error;
 }
 

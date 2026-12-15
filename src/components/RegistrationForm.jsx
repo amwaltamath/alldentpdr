@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { decodeVin, normalizeVin } from '../lib/vin';
 import VinScanner from './VinScanner';
-import { registerVehiclePublic } from './portal/storage';
+import { readCurrentPosition } from '../lib/nativeGeo';
 
 const STATES = [
   'AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA',
@@ -32,6 +32,8 @@ export default function RegistrationForm() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [vinLookupStatus, setVinLookupStatus] = useState('idle'); // idle | loading | success | error
   const [vinLookupMessage, setVinLookupMessage] = useState('');
+  const [areaHint, setAreaHint] = useState('');
+  const [areaHintBusy, setAreaHintBusy] = useState(false);
   const lastDecodedVin = useRef('');
   const lookupRequestId = useRef(0);
 
@@ -139,13 +141,50 @@ export default function RegistrationForm() {
     window.setTimeout(() => document.getElementById('r-vin')?.focus(), 120);
   };
 
+  const checkLocationHint = async () => {
+    setAreaHintBusy(true);
+    setAreaHint('');
+    try {
+      const pos = await readCurrentPosition();
+      const res = await fetch('/api/service-area-hint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pos),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!json.enforced) {
+        setAreaHint('We are taking registrations from anywhere right now. Your ZIP is still checked when you submit.');
+      } else if (json.inArea) {
+        setAreaHint(`You look inside the ${json.label} area. We will confirm with your ZIP when you submit.`);
+      } else {
+        setAreaHint(`${json.message || 'You may be outside the current service area.'} This is only a hint — your ZIP is what we check.`);
+      }
+    } catch (err) {
+      setAreaHint(err.message || 'We could not read this location. Your ZIP is what we check.');
+    } finally {
+      setAreaHintBusy(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!canSubmit) return;
     setStatus('submitting');
     setErrorMsg('');
     try {
-      const id = await registerVehiclePublic(form);
+      const res = await fetch('/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not register');
+      if (json.waitlist) {
+        setErrorMsg(json.message || "We're currently serving another area. Leave your info and we'll let you know when we're near you.");
+        setStatus('waitlist');
+        return;
+      }
+      const id = json.jobId;
       setJobId(id);
       setStatus('success');
 
@@ -188,10 +227,24 @@ export default function RegistrationForm() {
       }).catch((err) => console.warn('[registration email]', err));
     } catch (err) {
       console.error(err);
-      setErrorMsg('There was a problem submitting your registration. Please try again or email admin@alldentpdr.com.');
+      setErrorMsg(err?.message || 'There was a problem submitting your registration. Please try again or email admin@alldentpdr.com.');
       setStatus('error');
     }
   };
+
+  if (status === 'waitlist') {
+    return (
+      <div className="reg-success">
+        <div className="reg-success-icon">✓</div>
+        <h2>We saved your info</h2>
+        <p>{errorMsg}</p>
+        <p className="reg-success-sub">You are on the waitlist. We will reach out when the shop is working near you.</p>
+        <div className="button-row" style={{ justifyContent: 'center', marginTop: 24 }}>
+          <a href="/" className="button primary">Back to home</a>
+        </div>
+      </div>
+    );
+  }
 
   if (status === 'success') {
     return (
@@ -260,6 +313,12 @@ export default function RegistrationForm() {
               <label htmlFor="r-zip">ZIP <span aria-hidden>*</span></label>
               <input id="r-zip" type="text" inputMode="numeric" value={form.zip} onChange={set('zip')} required maxLength={10} />
             </div>
+          </div>
+          <div className="reg-field full">
+            <button type="button" className="button ghost sm" onClick={checkLocationHint} disabled={areaHintBusy}>
+              {areaHintBusy ? 'Checking location…' : 'See if you are in our area'}
+            </button>
+            {areaHint && <p className="reg-area-hint">{areaHint}</p>}
           </div>
 
           <div className="reg-row">

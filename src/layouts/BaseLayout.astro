@@ -323,6 +323,9 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
             <label for="lead-popup-email">Email</label>
             <input id="lead-popup-email" name="email" type="email" required placeholder="you@email.com" />
 
+            <label for="lead-popup-zip">ZIP code</label>
+            <input id="lead-popup-zip" name="zip" type="text" inputmode="numeric" maxlength="10" placeholder="45202" />
+
             <label for="lead-popup-details">Vehicle and damage details</label>
             <input id="lead-popup-details" name="message" type="text" required placeholder="2019 Toyota Camry, hail dents on hood and roof" />
 
@@ -331,6 +334,7 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
             </div>
 
             <button class="button primary" type="submit">Get Free Estimate</button>
+            <button id="lead-popup-hint" class="lead-popup-link" type="button">See if you are in our area</button>
             <button id="lead-popup-later" class="lead-popup-link" type="button">Maybe later</button>
             <p id="lead-popup-status" class="lead-popup-status" aria-live="polite"></p>
           </form>
@@ -362,6 +366,7 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
           const laterBtn = document.getElementById('lead-popup-later');
           const form = document.getElementById('lead-popup-form');
           const status = document.getElementById('lead-popup-status');
+          const hintBtn = document.getElementById('lead-popup-hint');
           if (!(backdrop instanceof HTMLElement) || !(form instanceof HTMLFormElement)) return;
           const formRenderedAt = Date.now();
 
@@ -389,6 +394,40 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
 
           closeBtn?.addEventListener('click', closePopup);
           laterBtn?.addEventListener('click', closePopup);
+          hintBtn?.addEventListener('click', () => {
+            if (!(status instanceof HTMLElement)) return;
+            if (!navigator.geolocation) {
+              status.textContent = 'This device cannot share its location. Add your ZIP and we will check it when you send the form.';
+              status.className = 'lead-popup-status';
+              return;
+            }
+            status.textContent = 'Checking your location…';
+            status.className = 'lead-popup-status';
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+              try {
+                const res = await fetch('/api/service-area-hint', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+                });
+                const json = await res.json();
+                if (!json.enforced) {
+                  status.textContent = 'We are taking requests from anywhere right now.';
+                } else if (json.inArea) {
+                  status.textContent = `You look inside the ${json.label} area. We confirm with your ZIP when you send this.`;
+                } else {
+                  status.textContent = `${json.message || 'You may be outside the current area.'} You can still leave your info.`;
+                }
+                status.className = 'lead-popup-status';
+              } catch {
+                status.textContent = 'We could not check that location. Add your ZIP and send the form.';
+                status.className = 'lead-popup-status is-error';
+              }
+            }, () => {
+              status.textContent = 'We could not read your location. Add your ZIP and we will check it when you send the form.';
+              status.className = 'lead-popup-status';
+            }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+          });
 
           form.addEventListener('submit', async (event) => {
             event.preventDefault();
@@ -400,11 +439,13 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
               const found = document.cookie.match(`(^|;)\\s*${name}\\s*=\\s*([^;]+)`);
               return found ? found[2] : '';
             };
+            const zip = String(data.get('zip') || '').trim();
             const payload = {
               name: String(data.get('name') || '').trim(),
               email: String(data.get('email') || '').trim(),
               phone: String(data.get('phone') || '').trim(),
-              location: 'Website popup lead',
+              zip,
+              location: zip,
               vehicle: pageTitle,
               message,
               utm_source: utm.utm_source || '',
@@ -429,7 +470,15 @@ const isActiveLink = (href: string) => pathname === href || pathname.startsWith(
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
               });
+              const json = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error('Failed to submit');
+
+              if (json.waitlist) {
+                status.textContent = json.message || 'We saved your info and will let you know when we are near you.';
+                status.className = 'lead-popup-status is-success';
+                localStorage.setItem(KEY, String(Date.now()));
+                return;
+              }
 
               status.textContent = 'Thanks. Your free estimate request was sent.';
               status.className = 'lead-popup-status is-success';
