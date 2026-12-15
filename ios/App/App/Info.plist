@@ -68,6 +68,8 @@
 	<string>Alldent PDR uses Face ID to unlock the admin dashboard on this device.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Alldent PDR uses the camera to scan VIN barcodes and photograph VIN plates.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Alldent PDR uses your location so the shop can set its service area and confirm on-site inspections.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Alldent PDR uses your photo library so you can choose a photo of a VIN.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

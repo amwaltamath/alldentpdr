@@ -4,6 +4,7 @@ import type { APIRoute } from 'astro';
 import { Resend } from 'resend';
 import { createClient } from '@supabase/supabase-js';
 import { isHoneypotTripped, isRateLimited, submittedTooFast } from '../../../lib/spam-guard';
+import { areaColumns, decideServiceArea, insertLead, shouldHoldForArea } from '../../../lib/serviceAreaGate';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM = 'noreply@alldentpdr.com';
@@ -46,6 +47,42 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   }
   if (isRateLimited(`chat-start:${clientAddress}`, 5, 10 * 60 * 1000)) {
     return new Response(JSON.stringify({ error: 'Too many attempts. Please try again later.' }), { status: 429 });
+  }
+
+  const zip = (body.zip || '').trim();
+  const decision = await decideServiceArea({ zip, location: body.location || '' });
+  if (decision.enforced && !decision.inArea) {
+    const emailForList = email.toLowerCase();
+    if (emailForList) {
+      const saved = await insertLead(supabase, {
+        id: `LD-${Date.now().toString().slice(-8)}`,
+        name: name || 'Website chat',
+        email: emailForList,
+        phone: phone || null,
+        location: zip || null,
+        vehicle: null,
+        message: ['Out-of-area chat request.', decision.message, message].filter(Boolean).join('\n\n'),
+        status: 'Waitlist',
+        referrer: pageUrl || null,
+        ...areaColumns(decision),
+      });
+      if (!shouldHoldForArea(decision, saved)) {
+        // Area columns are not in the database yet, so keep today's chat behavior.
+      } else {
+        return new Response(JSON.stringify({ ok: true, waitlist: true, message: decision.message }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    } else {
+      return new Response(JSON.stringify({
+        ok: true,
+        waitlist: true,
+        needsEmail: true,
+        message: `${decision.message} Add your email and we will save your spot.`,
+      }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
   }
 
   const { data, error } = await supabase.rpc('chat_start_conversation', {

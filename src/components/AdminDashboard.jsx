@@ -45,6 +45,7 @@ import { getNotificationPermission, playChime, requestNotificationPermission, sh
 import { isNativeApp } from '../lib/nativePlatform';
 import { printHtmlDocument } from '../lib/nativePrint';
 import VinScanner from './VinScanner';
+import ServiceAreaSettings from './ServiceAreaSettings';
 
 const STATUS_OPTIONS = ['Registered', 'Estimate', 'Pending Insurance', 'In Progress', 'In Repair', 'On Hold', 'Complete'];
 const STATUS_COLUMNS = STATUS_OPTIONS;
@@ -92,6 +93,8 @@ const NAV_ITEMS = [
   { id: 'pipeline', label: 'Pipeline',          icon: '▦' },
   { id: 'jobs',     label: 'All Jobs',          icon: '☰' },
   { id: 'leads',    label: 'Leads',             icon: '◎' },
+  { id: 'waitlist', label: 'Waitlist',          icon: '◷' },
+  { id: 'service-area', label: 'Service area',  icon: '⌖' },
   { id: 'vendors',  label: 'Vendors',           icon: '⧉' },
   { id: 'messages', label: 'Messages',          icon: '✉' },
   { id: 'analytics',label: 'Analytics',          icon: '📈' },
@@ -280,7 +283,7 @@ export default function AdminDashboard() {
       setSearch('');
       setFocusJobId(id);
     }
-    if (view === 'leads' && id) setFocusLeadId(id);
+    if ((view === 'leads' || view === 'waitlist') && id) setFocusLeadId(id);
   }, [session]);
 
   // Desktop notification permission (for new leads + new chat messages)
@@ -329,6 +332,7 @@ export default function AdminDashboard() {
       const lead = payload.new;
       setLeads((prev) => (prev.some((l) => l.id === lead.id) ? prev : [lead, ...prev]));
       if (lead.status === 'Spam') return; // don't alert on auto-flagged spam
+      if (lead.status === 'Waitlist' || lead.is_waitlist || lead.area_status === 'out_of_area') return;
       playChime();
       showBrowserNotification('New lead received', {
         body: `${lead.name || 'Someone'} — ${(lead.message || '').slice(0, 120)}`,
@@ -374,6 +378,10 @@ export default function AdminDashboard() {
   const totalUnreadChat = useMemo(
     () => conversations.reduce((sum, c) => sum + (c.unread_admin || 0), 0),
     [conversations]
+  );
+  const waitlistCount = useMemo(
+    () => leads.filter((lead) => lead.is_waitlist || lead.area_status === 'out_of_area' || lead.status === 'Waitlist').length,
+    [leads]
   );
 
   const filteredVehicles = useMemo(() => {
@@ -816,6 +824,9 @@ export default function AdminDashboard() {
               {item.id === 'messages' && totalUnreadChat > 0 && (
                 <span className="nav-badge">{totalUnreadChat}</span>
               )}
+              {item.id === 'waitlist' && waitlistCount > 0 && (
+                <span className="nav-badge">{waitlistCount}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -965,6 +976,19 @@ export default function AdminDashboard() {
             <PricingView />
           )}
 
+          {view === 'service-area' && <ServiceAreaSettings />}
+          {view === 'waitlist' && (
+            <LeadsView
+              mode="waitlist"
+              leads={leads}
+              vendors={vendors}
+              loading={leadsLoading}
+              focusLeadId={focusLeadId}
+              onStatusChange={handleLeadStatusChange}
+              onAssign={handleLeadAssign}
+              onDelete={handleLeadDelete}
+            />
+          )}
           {view === 'leads' && (
             <LeadsView
               leads={leads}
@@ -2434,7 +2458,7 @@ function JobsView({ vehicles, loading, focusJobId, onStatusChange, onNotificatio
   );
 }
 
-const LEAD_STATUSES = ['New', 'Contacted', 'Quoted', 'Referred', 'Converted', 'Closed', 'Spam'];
+const LEAD_STATUSES = ['New', 'Contacted', 'Quoted', 'Referred', 'Converted', 'Closed', 'Waitlist', 'Spam'];
 
 const ASSIGNMENT_LABELS = {
   offered: 'Offered',
@@ -2507,6 +2531,15 @@ function LeadDetailFields({ lead: l, vendors, onAssign }) {
     <div className="lead-detail-fields">
       <div><span className="jd-label">Vehicle</span> <span className="jd-val">{l.vehicle || '—'}</span></div>
       {l.location && <div><span className="jd-label">Location</span> <span className="jd-val">{l.location}</span></div>}
+      {(l.area_status || l.is_waitlist) && (
+        <div>
+          <span className="jd-label">Service area</span>{' '}
+          <span className="jd-val">
+            <AreaBadge lead={l} />
+            {l.area_label ? ` ${l.area_label}` : ''}
+          </span>
+        </div>
+      )}
       {(l.utm_campaign || l.utm_term || l.utm_content) && (
         <div>
           <span className="jd-label">Campaign</span>{' '}
@@ -2520,44 +2553,81 @@ function LeadDetailFields({ lead: l, vendors, onAssign }) {
   );
 }
 
-function LeadsView({ leads, vendors, loading, focusLeadId, onStatusChange, onAssign, onDelete }) {
+function isWaitlistLead(lead) {
+  return Boolean(lead?.is_waitlist || lead?.area_status === 'out_of_area' || lead?.status === 'Waitlist');
+}
+
+function AreaBadge({ lead }) {
+  if (lead?.area_status === 'in_area') return <span className="area-badge in">In area</span>;
+  if (lead?.area_status === 'out_of_area' || lead?.is_waitlist) return <span className="area-badge out">Out of area</span>;
+  return null;
+}
+
+function LeadsView({ leads, vendors, loading, focusLeadId, onStatusChange, onAssign, onDelete, mode = 'leads' }) {
   const [filter, setFilter] = useState('all');
+  const [areaFilter, setAreaFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
+  const waitlistMode = mode === 'waitlist';
+  const sourceLeads = waitlistMode ? leads.filter(isWaitlistLead) : leads;
 
   useEffect(() => {
     if (!focusLeadId) return;
-    if (!leads.some((lead) => lead.id === focusLeadId)) return;
+    if (!sourceLeads.some((lead) => lead.id === focusLeadId)) return;
     setFilter('all');
+    setAreaFilter('all');
     setSelectedId(focusLeadId);
   }, [focusLeadId, leads]);
 
   const toggle = (id) => setSelectedId((cur) => cur === id ? null : id);
 
-  const total = leads.length;
-  const byStatus = Object.fromEntries(LEAD_STATUSES.map((s) => [s, 0]));
-  leads.forEach((l) => { if (byStatus[l.status] !== undefined) byStatus[l.status]++; });
+  const areaNames = [...new Set(sourceLeads.map((lead) => lead.area_label).filter(Boolean))];
+  const areaScoped = areaFilter === 'all'
+    ? sourceLeads
+    : sourceLeads.filter((lead) => (lead.area_label || 'Unlabeled') === areaFilter);
 
-  const googleCount = leads.filter((l) => sourceLabel(l.utm_source) === 'Google').length;
-  const metaCount   = leads.filter((l) => sourceLabel(l.utm_source) === 'Meta').length;
-  const organicCount = leads.filter((l) => !l.utm_source).length;
+  const total = areaScoped.length;
+  const byStatus = Object.fromEntries(LEAD_STATUSES.map((s) => [s, 0]));
+  areaScoped.forEach((l) => { if (byStatus[l.status] !== undefined) byStatus[l.status]++; });
+
+  const googleCount = areaScoped.filter((l) => sourceLabel(l.utm_source) === 'Google').length;
+  const metaCount   = areaScoped.filter((l) => sourceLabel(l.utm_source) === 'Meta').length;
+  const organicCount = areaScoped.filter((l) => !l.utm_source).length;
   const otherCount  = total - googleCount - metaCount - organicCount;
 
-  const shown = filter === 'all' ? leads : leads.filter((l) => l.status === filter);
-  const emptyCopy = filter === 'all'
-    ? 'No leads yet — contact form submissions will appear here.'
-    : `No leads with status "${filter}".`;
+  const shown = filter === 'all' ? areaScoped : areaScoped.filter((l) => l.status === filter);
+  const emptyCopy = waitlistMode
+    ? (areaFilter === 'all'
+      ? 'No one is on the waitlist yet. People outside the current service area will show up here.'
+      : `No waitlist entries for ${areaFilter}.`)
+    : (filter === 'all'
+      ? 'No leads yet — contact form submissions will appear here.'
+      : `No leads with status "${filter}".`);
 
   return (
     <section className="panel leads-view">
       <div className="panel-head">
         <div>
-          <h3>Leads &amp; Analytics</h3>
-          <p className="meta" style={{ margin: '2px 0 0' }}>{total} total leads from website &amp; Meta Lead Ads · tap a status to filter</p>
+          <h3>{waitlistMode ? 'Waitlist' : 'Leads & Analytics'}</h3>
+          <p className="meta" style={{ margin: '2px 0 0' }}>
+            {waitlistMode
+              ? 'People outside the town you are in now. Filter by area when you move, so the next storm town is ready to hear from you.'
+              : `${total} total leads from website & Meta Lead Ads · tap a status to filter`}
+          </p>
         </div>
       </div>
+      {waitlistMode && (
+        <label className="waitlist-area-filter">
+          Area
+          <select value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)}>
+            <option value="all">All areas</option>
+            {areaNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            {sourceLeads.some((lead) => !lead.area_label) && <option value="Unlabeled">No area name</option>}
+          </select>
+        </label>
+      )}
 
       <div className="leads-kpi-row">
-        <div className="leads-kpi"><span className="leads-kpi-val">{total}</span><span className="leads-kpi-lbl">Total Leads</span></div>
+        <div className="leads-kpi"><span className="leads-kpi-val">{total}</span><span className="leads-kpi-lbl">{waitlistMode ? 'On the waitlist' : 'Total Leads'}</span></div>
         <div className="leads-kpi accent-rust"><span className="leads-kpi-val">{byStatus['New']}</span><span className="leads-kpi-lbl">New</span></div>
         <div className="leads-kpi accent-sage"><span className="leads-kpi-val">{byStatus['Converted']}</span><span className="leads-kpi-lbl">Converted</span></div>
         <div className="leads-kpi accent-google"><span className="leads-kpi-val">{googleCount}</span><span className="leads-kpi-lbl">Google Ads</span></div>
@@ -2611,8 +2681,8 @@ function LeadsView({ leads, vendors, loading, focusLeadId, onStatusChange, onAss
                       <div className="cell-sub">{l.id}</div>
                     </td>
                     <td>
-                      <div className="cell-strong">{l.name}</div>
-                      <div className="cell-sub">{l.location || '—'}</div>
+                      <div className="cell-strong">{l.name} <AreaBadge lead={l} /></div>
+                      <div className="cell-sub">{l.location || l.area_label || '—'}</div>
                     </td>
                     <td>
                       <div className="cell-strong">{l.email}</div>
@@ -2680,7 +2750,7 @@ function LeadsView({ leads, vendors, loading, focusLeadId, onStatusChange, onAss
             <article key={l.id} className={`lead-card${isOpen ? ' is-open' : ''}`}>
               <button type="button" className="lead-card-main" onClick={() => toggle(l.id)} aria-expanded={isOpen}>
                 <div className="lead-card-top">
-                  <strong>{l.name || '—'}</strong>
+                  <strong>{l.name || '—'} <AreaBadge lead={l} /></strong>
                   <span className={sourceBadgeClass(l.utm_source)}>{sourceLabel(l.utm_source)}</span>
                 </div>
                 <div className="lead-card-meta">

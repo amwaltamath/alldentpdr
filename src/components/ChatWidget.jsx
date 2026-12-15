@@ -41,6 +41,8 @@ export default function ChatWidget() {
   const [name, setName] = useState(initial?.name || '');
   const [email, setEmail] = useState(initial?.email || '');
   const [phone, setPhone] = useState(initial?.phone || '');
+  const [zip, setZip] = useState('');
+  const [waitlistNote, setWaitlistNote] = useState('');
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -112,15 +114,21 @@ export default function ChatWidget() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token, name: name.trim(), email: email.trim(), phone: phone.trim(),
+          zip: zip.trim(),
           page_url: typeof window !== 'undefined' ? window.location.href : '',
           message: trimmedMsg,
           hp_website: hpWebsite,
           form_rendered_at: renderedAtRef.current,
         }),
       });
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
         throw new Error(j.error || 'Could not start chat');
+      }
+      if (j.waitlist) {
+        setWaitlistNote(j.message || "We're currently serving another area. Leave your email and we'll let you know when we're near you.");
+        setError('');
+        return;
       }
       // Optimistic: show own message right away
       setMessages([{
@@ -242,6 +250,18 @@ export default function ChatWidget() {
                 />
               </label>
               <label>
+                ZIP code
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={zip}
+                  onChange={(e) => setZip(e.target.value)}
+                  placeholder="ZIP (helps us see if we are near you)"
+                  autoComplete="postal-code"
+                  maxLength={10}
+                />
+              </label>
+              <label>
                 Message
                 <textarea
                   value={draft}
@@ -264,6 +284,7 @@ export default function ChatWidget() {
                   />
                 </label>
               </div>
+              {waitlistNote && <div className="chat-waitlist">{waitlistNote}</div>}
               {error && <div className="chat-error">{error}</div>}
               <button type="submit" className="chat-send-btn" disabled={sending}>
                 {sending ? 'Sending…' : 'Start chat'}

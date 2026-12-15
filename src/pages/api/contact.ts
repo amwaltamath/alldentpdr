@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { sendCapiEvent } from '../../lib/meta-capi';
 import { adminRecordUrl, notifyAdmins } from '../../lib/adminPush';
 import { isHoneypotTripped, isRateLimited, looksLikeSpamContent, submittedTooFast } from '../../lib/spam-guard';
+import { areaColumns, decideServiceArea, insertLead, shouldHoldForArea } from '../../lib/serviceAreaGate';
 
 const resend = new Resend(import.meta.env.RESEND_API_KEY);
 const FROM = 'noreply@alldentpdr.com';
@@ -24,7 +25,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     return new Response(JSON.stringify({ error: 'Invalid request body' }), { status: 400 });
   }
 
-  const { name, email, location, vehicle, message,
+  const { name, email, location, vehicle, message, zip,
           utm_source, utm_medium, utm_campaign, utm_content, utm_term, referrer,
           fbc, fbp, event_id, hp_website, form_rendered_at } = body;
 
@@ -46,18 +47,29 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   // filed under a "Spam" status and skipped from admin email / ad-conversion pixels.
   const isSuspectedSpam = looksLikeSpamContent(message);
 
+  const place = {
+    zip: zip || '',
+    location: location || '',
+    city: body.city || '',
+    state: body.state || '',
+    address: body.address || '',
+  };
+  const decision = isSuspectedSpam ? null : await decideServiceArea(place);
+
   // Save lead to Supabase (best-effort — don't fail the request if Supabase is unavailable)
   const leadId = `LD-${Date.now().toString().slice(-8)}`;
+  let holdForArea = false;
   if (supabase) {
-    await supabase.from('leads').insert({
+    const outOfArea = Boolean(decision?.enforced && !decision.inArea);
+    const saved = await insertLead(supabase, {
       id: leadId,
       name: name.trim(),
       email: email.trim().toLowerCase(),
       phone: (body.phone || '').trim() || null,
-      location: (location || '').trim() || null,
+      location: (location || zip || '').trim() || null,
       vehicle: (vehicle || '').trim() || null,
       message: message.trim(),
-      status: isSuspectedSpam ? 'Spam' : 'New',
+      status: isSuspectedSpam ? 'Spam' : outOfArea ? 'Waitlist' : 'New',
       utm_source: utm_source || null,
       utm_medium: utm_medium || null,
       utm_campaign: utm_campaign || null,
@@ -67,15 +79,24 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       event_id: event_id || null,
       fbc: fbc || null,
       fbp: fbp || null,
-    }).then(({ error }) => {
-      if (error) console.error('[contact] Supabase lead insert error:', error.message);
+      ...(decision ? areaColumns(decision) : {}),
     });
+    holdForArea = decision ? shouldHoldForArea(decision, saved) : false;
   }
 
   // Suspected spam: skip the admin email + ad-conversion pixels, but still return
   // success so the (likely bot) submitter has no signal it was flagged.
   if (isSuspectedSpam) {
     return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }
+
+  // Out of area: keep the info on the waitlist and skip the new-lead push, email, and ad pixels.
+  if (holdForArea) {
+    return new Response(JSON.stringify({
+      ok: true,
+      waitlist: true,
+      message: decision?.message,
+    }), { status: 200 });
   }
 
   const pushTask = notifyAdmins({

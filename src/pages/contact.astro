@@ -42,6 +42,13 @@ const breadcrumbs = [
             <input type="text" name="location" placeholder="City, State" />
           </label>
           <label>
+            ZIP code
+            <input type="text" name="zip" inputmode="numeric" placeholder="45202" maxlength="10" />
+          </label>
+          <p class="muted" style="font-size:13px;margin:0 0 8px;">
+            <button type="button" class="button ghost sm" id="contact-area-hint">See if you are in our area</button>
+          </p>
+          <label>
             Vehicle
             <input type="text" name="vehicle" placeholder="Year, make, model" />
           </label>
@@ -66,11 +73,42 @@ const breadcrumbs = [
         </form>
 
         <script>
+          import { readCurrentPosition } from '../lib/nativeGeo';
           const form = document.getElementById('contact-form');
           const btn = document.getElementById('contact-submit');
           const status = document.getElementById('contact-status');
           const renderedAtInput = document.getElementById('contact-rendered-at');
           if (renderedAtInput instanceof HTMLInputElement) renderedAtInput.value = String(Date.now());
+
+          const hintBtn = document.getElementById('contact-area-hint');
+          if (hintBtn instanceof HTMLButtonElement && status instanceof HTMLElement) {
+            hintBtn.addEventListener('click', async () => {
+              hintBtn.disabled = true;
+              status.style.display = 'block';
+              status.style.color = '#5c534c';
+              status.textContent = 'Checking your location…';
+              try {
+                const pos = await readCurrentPosition();
+                const res = await fetch('/api/service-area-hint', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(pos),
+                });
+                const json = await res.json();
+                if (!json.enforced) {
+                  status.textContent = 'We are taking requests from anywhere right now. Add your ZIP so we have it on file.';
+                } else if (json.inArea) {
+                  status.textContent = `You look inside the ${json.label} area. We confirm with your ZIP when you send this.`;
+                } else {
+                  status.textContent = `${json.message || 'You may be outside the current area.'} This is only a hint. Add your ZIP and you can still leave your info.`;
+                }
+              } catch (err) {
+                status.textContent = err instanceof Error ? err.message : 'We could not read your location. Add your city or ZIP and we will check it when you send the form.';
+              } finally {
+                hintBtn.disabled = false;
+              }
+            });
+          }
 
           if ((form instanceof HTMLFormElement) && (btn instanceof HTMLButtonElement) && (status instanceof HTMLElement)) {
             form.addEventListener('submit', async (e) => {
@@ -101,8 +139,18 @@ const breadcrumbs = [
                 body: JSON.stringify(data),
               });
 
+              const json = await res.json().catch(() => ({}));
               if (res.ok) {
                 form.reset();
+                if (renderedAtInput instanceof HTMLInputElement) renderedAtInput.value = String(Date.now());
+                if (json.waitlist) {
+                  status.textContent = json.message || 'We saved your info and will let you know when we are near you.';
+                  status.style.color = '#3a6b4a';
+                  status.style.display = 'block';
+                  btn.disabled = false;
+                  btn.textContent = 'Send request';
+                  return;
+                }
                 status.textContent = '✓ Request sent! We\'ll reply within 24 hours.';
                 status.style.color = '#4a7a5c';
                 const gtagFn = (globalThis as { gtag?: (...args: unknown[]) => void }).gtag;
