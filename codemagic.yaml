@@ -76,23 +76,24 @@ workflows:
             echo "Info.plist not found at $INFO_PLIST"
             exit 1
           fi
-      - name: Extract provisioning profile UUID
+      - name: Apply the App Store profile to the App target
         script: |
-          set -e
-          PROFILES_DIR=~/Library/MobileDevice/Provisioning\ Profiles
-          PROFILE_PATH=$(ls "$PROFILES_DIR"/*.mobileprovision 2>/dev/null | head -1)
-          if [ -n "$PROFILE_PATH" ]; then
-            PROFILE_PLIST=$(mktemp /tmp/profile.XXXXXX.plist)
-            security cms -D -i "$PROFILE_PATH" -o "$PROFILE_PLIST"
-            PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
-            PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")
-            echo "PROFILE_UUID=$PROFILE_UUID" >> "$CM_ENV"
-            echo "PROFILE_NAME=$PROFILE_NAME" >> "$CM_ENV"
-            echo "Found provisioning profile: $PROFILE_NAME (UUID: $PROFILE_UUID)"
-          else
-            echo "No provisioning profile found."
-            exit 1
-          fi
+          set -euo pipefail
+          # Select the App Store profile whose application-identifier is
+          # $CM_IOS_TEAM_ID.$CM_IOS_BUNDLE_ID. Do not take the first
+          # .mobileprovision file in the profiles directory.
+          PROFILE_PATH="$(python3 scripts/select_ios_app_store_profile.py \
+            --bundle-id "$CM_IOS_BUNDLE_ID" \
+            --team-id "$CM_IOS_TEAM_ID" \
+            --env-file "$CM_ENV")"
+          # use-profiles writes manual signing onto this project only.
+          # Its default glob is **/*.xcodeproj, which includes Pods.xcodeproj
+          # after `npx cap sync ios`. Do not let it edit the Pods project.
+          xcode-project use-profiles \
+            --project ios/App/App.xcodeproj \
+            --profile "$PROFILE_PATH" \
+            --archive-method app-store \
+            --code-signing-setup-verbose-logging
       - name: Xcode archive
         script: |
           INFO_PLIST="ios/App/App/Info.plist"
@@ -109,16 +110,16 @@ workflows:
             BUILD_TARGET="App.xcodeproj"
             BUILD_FLAG="-project"
           fi
+          # Do not pass CODE_SIGN_STYLE, DEVELOPMENT_TEAM, CODE_SIGN_IDENTITY,
+          # PROVISIONING_PROFILE, or PROVISIONING_PROFILE_SPECIFIER.
+          # xcodebuild applies command-line settings to every target in the
+          # workspace, including CocoaPods targets that cannot take a profile.
+          # The App target already has the profile from use-profiles.
           xcodebuild $BUILD_FLAG "$BUILD_TARGET" \
             -scheme App \
             -sdk iphoneos \
             -configuration Release \
             -archivePath "$CM_BUILD_DIR/ios/App/build/App.xcarchive" \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="$CM_IOS_TEAM_ID" \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
-            PROVISIONING_PROFILE="$PROFILE_UUID" \
             archive
       - name: Export IPA
         script: |
