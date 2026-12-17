@@ -26,7 +26,11 @@ export async function secureGet(key) {
 
 export async function secureSet(key, value) {
   if (!isNativeApp()) return;
-  await (await store()).setItem(key, value);
+  try {
+    await (await store()).setItem(key, value);
+  } catch (err) {
+    console.warn('[secure] write failed', err);
+  }
 }
 
 export async function secureRemove(key) {
