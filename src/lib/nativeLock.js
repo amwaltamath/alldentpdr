@@ -16,9 +16,14 @@ export async function setFaceIdEnabled(enabled) {
 
 export async function faceIdAvailable() {
   if (!isNativeApp()) return false;
-  const { NativeBiometric } = await import('@capgo/capacitor-native-biometric');
-  const result = await NativeBiometric.isAvailable({ useFallback: false });
-  return Boolean(result?.isAvailable);
+  try {
+    const { NativeBiometric } = await import('@capgo/capacitor-native-biometric');
+    const result = await NativeBiometric.isAvailable({ useFallback: false });
+    return Boolean(result?.isAvailable);
+  } catch (err) {
+    console.warn('[native] biometrics unavailable', err);
+    return false;
+  }
 }
 
 export async function unlockWithFaceId() {
@@ -47,15 +52,20 @@ export async function shouldLockDashboard() {
 /** Records background time and calls onLock when a resume is past the window. */
 export async function watchBackgroundLock(onLock) {
   if (!isNativeApp()) return () => {};
-  const { App } = await import('@capacitor/app');
-  const handle = await App.addListener('appStateChange', async ({ isActive }) => {
-    if (!isActive) {
-      await secureSet(BACKGROUND_KEY, String(Date.now()));
-      return;
-    }
-    if (await shouldLockDashboard()) onLock();
-  });
-  return () => {
-    handle.remove();
-  };
+  try {
+    const { App } = await import('@capacitor/app');
+    const handle = await App.addListener('appStateChange', async ({ isActive }) => {
+      if (!isActive) {
+        await secureSet(BACKGROUND_KEY, String(Date.now()));
+        return;
+      }
+      if (await shouldLockDashboard()) onLock();
+    });
+    return () => {
+      handle.remove();
+    };
+  } catch (err) {
+    console.warn('[native] background lock listener', err);
+    return () => {};
+  }
 }

@@ -938,6 +938,39 @@ body.popup-open { overflow: hidden; }
 .native-explainer p { margin: 0; color: var(--muted); font-size: 14px; }
 .native-explainer-actions { display: flex; gap: 8px; }
 
+/* Capacitor WKWebView can fail to paint SSR inside display:contents custom elements. */
+html.native-app astro-island {
+  display: block;
+}
+
+.admin-ssr-fallback {
+  display: none;
+  width: min(880px, 92%);
+  margin: 48px auto;
+}
+
+html.no-admin-hydrated #admin-ssr-fallback {
+  display: block;
+}
+
+#admin-ssr-fallback.admin-ssr-fallback[hidden] {
+  display: none !important;
+}
+
+.admin-fatal-card .admin-fatal-trace {
+  max-height: 42vh;
+  overflow: auto;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #1a1410;
+  color: #f6f0ea;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 #native-offline {
   position: fixed;
   inset: 0;

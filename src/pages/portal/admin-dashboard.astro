@@ -1,6 +1,6 @@
 ﻿---
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import AdminDashboardPanel from '../../components/AdminDashboard.jsx';
+import AdminDashboardPanel from '../../components/AdminDashboardPanel.jsx';
 
 const title = 'Admin Dashboard | All Dent PDR';
 const description = 'Admin dashboard for All Dent PDR vehicle registration and work-status management.';
@@ -8,5 +8,11 @@ const canonical = 'https://alldentpdr.com/portal/admin-dashboard';
 ---
 
 <BaseLayout title={title} description={description} canonical={canonical} noindex={true} bare={true}>
+  <script slot="head" is:inline>
+    document.documentElement.classList.add('no-admin-hydrated');
+  </script>
+  <section id="admin-ssr-fallback" class="panel admin-ssr-fallback" aria-live="polite">
+    <div class="kanban-empty">Loading dashboard…</div>
+  </section>
   <AdminDashboardPanel client:load />
 </BaseLayout>
