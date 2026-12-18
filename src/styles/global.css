@@ -840,7 +840,9 @@ body.popup-open { overflow: hidden; }
 /* Admin Dashboard shell -------------------------------------- */
 .dash {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 240px minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   background: var(--bg);
 }
@@ -939,8 +941,43 @@ body.popup-open { overflow: hidden; }
 .native-explainer-actions { display: flex; gap: 8px; }
 
 /* Capacitor WKWebView can fail to paint SSR inside display:contents custom elements. */
+html.native-app {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+html.native-app body,
+html.native-app main {
+  overflow-x: clip;
+  max-width: 100%;
+  min-width: 0;
+}
+
 html.native-app astro-island {
   display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+html.native-app .portal-shell {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-left: max(0px, env(safe-area-inset-left));
+  padding-right: max(0px, env(safe-area-inset-right));
+}
+
+html.native-app .portal-wrap {
+  width: min(880px, 100%);
+  max-width: 100%;
+}
+
+html.native-app .admin-ssr-fallback {
+  width: min(880px, calc(100% - 32px));
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .admin-ssr-fallback {
@@ -1014,7 +1051,8 @@ html.no-admin-hydrated #admin-ssr-fallback {
   display: flex; justify-content: flex-end;
 }
 .job-drawer {
-  width: min(520px, 100vw);
+  width: min(520px, 100%);
+  max-width: 100%;
   height: 100%;
   background: #fff;
   display: flex; flex-direction: column;
@@ -1831,7 +1869,12 @@ html.no-admin-hydrated #admin-ssr-fallback {
 .data-table select { margin: 0; padding: 7px 26px 7px 10px; font-size: 13px; }
 .data-table .row-actions { display: flex; gap: 6px; align-items: center; }
 
-.table-scroll { overflow-x: auto; }
+.table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
 
 /* Status badges */
 .badge {
@@ -1903,8 +1946,11 @@ html.no-admin-hydrated #admin-ssr-fallback {
 
 .kanban-board {
   overflow-x: auto;
+  width: 100%;
+  max-width: 100%;
   padding-bottom: 10px;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   scrollbar-width: thin;
 }
 .kanban-track {
@@ -2464,9 +2510,39 @@ html.no-admin-hydrated #admin-ssr-fallback {
   .dash-aside-bottom { display: block; }
 
   .dash-hamburger { display: flex; }
-  .dash-topbar { padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; gap: 8px 12px; flex-wrap: wrap; }
+  .dash-topbar {
+    padding: calc(12px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
+    gap: 8px 12px;
+    flex-wrap: wrap;
+    max-width: 100%;
+    overflow-x: clip;
+    box-sizing: border-box;
+  }
+  .dash-topbar > div:nth-child(2) { min-width: 0; flex: 1 1 120px; }
+  .dash-topbar h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .dash-topbar .dash-search { max-width: none; order: 3; width: 100%; flex-basis: 100%; }
-  .dash-topbar .dash-user { margin-left: auto; }
+  .dash-topbar .dash-user { margin-left: auto; min-width: 0; }
+  .dash-topbar .dash-user > span:not(.dash-avatar) {
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dash-content {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    box-sizing: border-box;
+  }
+}
+
+html.native-app .dash-notif-btn {
+  max-width: min(168px, 42vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Utility */
@@ -4755,7 +4831,8 @@ label {
 
 .chat-admin-grid {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  max-width: 100%;
   height: min(72vh, 720px);
 }
 
